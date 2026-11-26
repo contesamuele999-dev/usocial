@@ -31,6 +31,9 @@ const postSchema = z.object({
         disableStitch: z.boolean().optional(),
         brandOrganic: z.boolean().optional(),
         brandedContent: z.boolean().optional(),
+        firstComment: z.string().max(2200).optional(),
+        coverMediaId: z.number().int().positive().optional(),
+        thumbOffsetMs: z.number().int().min(0).optional(),
       })
     )
     .optional(),

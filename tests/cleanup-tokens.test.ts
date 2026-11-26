@@ -8,14 +8,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const emailUser = vi.fn(async () => true);
+vi.mock("@/lib/mail", () => ({ emailUser, mailEnabled: () => true, sendEmail: vi.fn() }));
 
 // il repository usa DATA_DIR: va impostato PRIMA di importarlo
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "usocial-test-"));
 const { getDb } = await import("@/lib/db");
 const { reclaimablePostMedia, mediaPendingUsage, scheduleMediaReclaim, dueReclaimableMedia, createPost } =
   await import("@/lib/repo");
-const { needsRefresh, shouldAlertTokenFailure } = await import("@/social/tokens");
+const { needsRefresh, shouldAlertTokenFailure, refreshAccount } = await import("@/social/tokens");
 const { mediaWarnings } = await import("@/lib/client");
 const { instagramModule } = await import("@/social/instagram");
 const { tiktokModule } = await import("@/social/tiktok");
@@ -220,5 +223,20 @@ describe("avviso rinnovo token fallito", () => {
     expect(shouldAlertTokenFailure(acc(1), "", now)).toBe(true);
     expect(shouldAlertTokenFailure(acc(1), "2026-10-01T00:00:00.000Z", now)).toBe(false); // già avvisato
     expect(shouldAlertTokenFailure(acc(-1), "2026-09-01T00:00:00.000Z", now)).toBe(true); // ricollegato e rotto di nuovo
+  });
+});
+
+describe("piattaforma senza rinnovo (LinkedIn)", () => {
+  it("manda l'avviso ricollega a meno di 3 giorni dalla scadenza, una sola volta", async () => {
+    getDb().prepare("INSERT OR IGNORE INTO users (id, email, password_hash) VALUES (1, 'test@example.com', 'x')").run();
+    const acc = {
+      platform: "linkedin",
+      userId: 1,
+      connectedAt: "2026-11-01T00:00:00.000Z",
+      expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+    } as Parameters<typeof refreshAccount>[0];
+    expect(await refreshAccount(acc)).toBe(false);
+    expect(await refreshAccount(acc)).toBe(false);
+    expect(emailUser).toHaveBeenCalledTimes(1);
   });
 });

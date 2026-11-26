@@ -311,6 +311,11 @@ export const threadsModule: SocialModule = {
     await publishContainer(userId, created.id as string, token);
   },
 
+  /** Primo commento = risposta al proprio post appena pubblicato. */
+  async firstComment(account: Account, externalId: string, message: string) {
+    await threadsModule.replyToComment!(account, externalId, message);
+  },
+
   /** Metriche del singolo post (richiede lo scope threads_manage_insights). */
   async insights(account: Account, externalId: string): Promise<PostMetrics> {
     const { token } = threadsUser(account);

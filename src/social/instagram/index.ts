@@ -176,6 +176,11 @@ export const instagramModule: SocialModule = {
         // vengono comunque pubblicati come reel da Instagram.
         params.set("media_type", type === "story" ? "STORIES" : "REELS");
         params.set("video_url", m.url);
+        // Copertina scelta dall'utente: vale solo per i reel singoli.
+        if (type === "reel") {
+          if (input.coverUrl) params.set("cover_url", input.coverUrl);
+          else if (input.options?.thumbOffsetMs) params.set("thumb_offset", String(input.options.thumbOffsetMs));
+        }
       } else {
         if (type === "story") params.set("media_type", "STORIES");
         params.set("image_url", m.url);
@@ -322,6 +327,15 @@ export const instagramModule: SocialModule = {
         authorId: from?.id,
         createdAt: (c.timestamp as string) || new Date().toISOString(),
       };
+    });
+  },
+
+  /** Primo commento: si commenta il media appena pubblicato (`/{media}/comments`). */
+  async firstComment(account: Account, externalId: string, message: string) {
+    const { token } = igAuth(account);
+    await apiFetch(`${GRAPH}/${externalId}/comments`, {
+      method: "POST",
+      body: new URLSearchParams({ message, access_token: token }),
     });
   },
 

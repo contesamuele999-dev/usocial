@@ -47,6 +47,8 @@ export interface PublishInput {
   postType?: string | null;
   /** Scelte fatte dall'utente nel pannello della piattaforma (TikTok: privacy, commenti…). */
   options?: TargetOptions | null;
+  /** URL pubblico della copertina scelta (options.coverMediaId risolto dal publisher). */
+  coverUrl?: string | null;
 }
 
 /**
@@ -246,6 +248,12 @@ export interface SocialModule {
   listComments?(account: Account, externalId: string): Promise<SocialComment[]>;
   /** Risponde pubblicamente sotto al commento. */
   replyToComment?(account: Account, commentId: string, message: string): Promise<void>;
+  /**
+   * Primo commento sotto un post appena pubblicato, scritto dallo stesso
+   * account. Chi lo implementa lo fa con i permessi che ha già (Instagram:
+   * instagram_manage_comments, Threads: threads_manage_replies).
+   */
+  firstComment?(account: Account, externalId: string, message: string): Promise<void>;
   /** Manda un messaggio privato alla persona che ha scritto il commento. */
   privateReply?(account: Account, comment: SocialComment, message: string): Promise<void>;
 }

@@ -119,6 +119,12 @@ export interface StatsPayload {
   weak: TopPost[];
   coverage: { total: number; withMetrics: number };
   tips: Tip[];
+  /**
+   * Ora di pubblicazione e interazioni di ogni post con metriche: il
+   * calendario ne ricava gli orari migliori nell'ora locale del browser
+   * (il server gira in UTC e sbaglierebbe la fascia).
+   */
+  samples: { at: string; engagement: number }[];
 }
 
 function emptyTotals(): Totals {
@@ -489,5 +495,6 @@ export function buildStats(userId: number, days = DEFAULT_DAYS): StatsPayload {
     weak,
     coverage: { total: rows.length, withMetrics: scored.length },
     tips: buildTips(rows, byPlatform),
+    samples: scored.map((r) => ({ at: r.publishedAt, engagement: engagementOf(r) })),
   };
 }

@@ -57,6 +57,12 @@ export interface TargetOptions {
   brandOrganic?: boolean;
   /** Contenuto promozionale per un terzo (branded content). */
   brandedContent?: boolean;
+  /** Commento scritto dall'account subito dopo la pubblicazione (Instagram, Threads). */
+  firstComment?: string;
+  /** Copertina del reel Instagram: immagine della libreria (id media)… */
+  coverMediaId?: number;
+  /** …oppure fotogramma del video, in millisecondi dall'inizio. */
+  thumbOffsetMs?: number;
 }
 
 export interface PostTarget {

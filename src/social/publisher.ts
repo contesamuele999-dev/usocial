@@ -13,6 +13,7 @@ import {
   deleteMediaSystem,
   dueReclaimableMedia,
   getAccount,
+  getMedia,
   getPostSystem,
   scheduleMediaReclaim,
   setPostStatus,
@@ -79,6 +80,39 @@ async function ensureFreshToken(userId: number, platform: PostTarget["platform"]
   return getAccount(userId, platform);
 }
 
+/** URL pubblico della copertina scelta; solo media dello stesso utente. */
+function coverUrl(post: Post, target: PostTarget): string | null {
+  const id = target.options?.coverMediaId;
+  if (!id) return null;
+  const m = getMedia(id, post.userId);
+  return m ? `${env.appUrl}/api/media/${m.id}/file${path.extname(m.filename)}` : null;
+}
+
+/**
+ * Primo commento. Il post è già uscito: un errore qui NON deve far fallire il
+ * target, altrimenti il retry ripubblicherebbe il post da capo (doppione).
+ */
+export async function postFirstComment(
+  mod: ReturnType<typeof getModule>,
+  account: NonNullable<ReturnType<typeof getAccount>>,
+  target: PostTarget,
+  externalId: string,
+  postId: number
+) {
+  const text = target.options?.firstComment?.trim();
+  if (!text || !mod.firstComment || target.postType === "story") return;
+  try {
+    await mod.firstComment(account, externalId, text);
+  } catch (err) {
+    logger.warn(
+      target.platform,
+      `Post #${postId} pubblicato, ma il primo commento non è stato scritto`,
+      errorMessage(err),
+      account.userId
+    );
+  }
+}
+
 /** Pubblica un singolo target; in caso di errore programma il retry o si arrende. */
 async function publishTarget(post: Post, target: PostTarget) {
   const userId = post.userId;
@@ -98,6 +132,7 @@ async function publishTarget(post: Post, target: PostTarget) {
       media: toPublishMedia(post),
       postType: target.postType,
       options: target.options,
+      coverUrl: coverUrl(post, target),
     };
 
     if (mod.limits.requiresMedia && input.media.length === 0) {
@@ -119,6 +154,7 @@ async function publishTarget(post: Post, target: PostTarget) {
       nextRetryAt: null,
     });
     logger.info(target.platform, `Post #${post.id} pubblicato (${result.externalId})`, undefined, userId);
+    await postFirstComment(mod, account, target, result.externalId, post.id);
   } catch (err) {
     const message = errorMessage(err);
     if (attemptsDone < MAX_ATTEMPTS) {

@@ -15,6 +15,8 @@ export interface PlatformInfo {
   expiresAt: string | null;
   /** true = il token viene rinnovato automaticamente prima della scadenza. */
   autoRenew?: boolean;
+  /** true = la piattaforma accetta il primo commento automatico. */
+  firstComment?: boolean;
   /** Cosa sa fare con i commenti; null = il risponditore automatico la salta. */
   comments?: CommentCapabilities | null;
 }
@@ -222,4 +224,31 @@ export function retryInfo(
   const soon = new Date(target.nextRetryAt).getTime() <= Date.now();
   if (!t) return soon ? "…" : fmtTime(target.nextRetryAt);
   return soon ? t("retry.soon") : t("retry.at", { time: fmtTime(target.nextRetryAt) });
+}
+
+/**
+ * Orario migliore per giorno della settimana (0 = lunedì), in ora locale.
+ * Fasce di 3 ore come nei consigli delle Statistiche. Una fascia vale solo con
+ * almeno 2 post e una media sopra quella generale: con meno dati si tace.
+ */
+export function bestSlots(
+  samples: { at: string; engagement: number }[]
+): Map<number, { from: number; avg: number }> {
+  const out = new Map<number, { from: number; avg: number }>();
+  if (samples.length < 5) return out;
+  const overall = samples.reduce((a, s) => a + s.engagement, 0) / samples.length;
+  const groups = new Map<string, number[]>();
+  for (const s of samples) {
+    const d = new Date(s.at);
+    const key = `${(d.getDay() + 6) % 7}:${Math.floor(d.getHours() / 3) * 3}`;
+    groups.set(key, [...(groups.get(key) || []), s.engagement]);
+  }
+  for (const [key, values] of groups) {
+    if (values.length < 2) continue;
+    const avg = values.reduce((a, b) => a + b, 0) / values.length;
+    if (avg <= overall) continue;
+    const [day, from] = key.split(":").map(Number);
+    if (avg > (out.get(day)?.avg ?? -1)) out.set(day, { from, avg: Math.round(avg) });
+  }
+  return out;
 }

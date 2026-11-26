@@ -23,6 +23,8 @@ export const GET = withUser("platforms", async (_req, _ctx, user) => {
        * true = lo scheduler rinnova il token da solo prima della scadenza,
        * quindi si può programmare un post anche a mesi di distanza.
        */
+      /** true = l'editor offre il campo "primo commento". */
+      firstComment: !!mod.firstComment,
       autoRenew: !!account && !!mod.refresh && (!!account.refreshToken || p.platform === "facebook" || p.platform === "instagram"),
     };
   });

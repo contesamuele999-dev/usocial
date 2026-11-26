@@ -51,7 +51,16 @@ export function needsRefresh(account: Account, now = Date.now()): boolean {
  */
 export async function refreshAccount(account: Account): Promise<boolean> {
   const mod = getModule(account.platform);
-  if (!mod.refresh) return false;
+  if (!mod.refresh) {
+    // Piattaforma senza rinnovo (LinkedIn: niente refresh token per le app
+    // non partner): l'unica via è ricollegare, quindi avvisa prima della scadenza.
+    await alertTokenFailure(
+      account,
+      mod.displayName,
+      `${mod.displayName} non permette il rinnovo automatico: va ricollegato a ogni scadenza.`
+    );
+    return false;
+  }
   try {
     const tokens = await mod.refresh(account);
     if (!tokens?.accessToken) return false;

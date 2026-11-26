@@ -12,6 +12,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { MediaPicker } from "./MediaPicker";
 import { AiPanel } from "./AiPanel";
 import { TikTokOptions } from "./TikTokOptions";
+import { PostExtras } from "./PostExtras";
 import { StatusBadge } from "./PostCard";
 
 /** Converte ISO ↔ valore per <input type="datetime-local"> (ora locale). */
@@ -300,6 +301,19 @@ export function PostEditor({ initial }: { initial: Post | null }) {
                         </option>
                       ))}
                     </select>
+                  )}
+
+                  {/* Primo commento e copertina del reel */}
+                  {isOn && (p.firstComment || p.platform === "instagram") && (
+                    <PostExtras
+                      value={targetOptions[p.platform] || {}}
+                      onChange={(next) => setTargetOptions((prev) => ({ ...prev, [p.platform]: next }))}
+                      firstComment={!!p.firstComment && postTypes[p.platform] !== "story"}
+                      cover={
+                        p.platform === "instagram" &&
+                        (postTypes.instagram || types[0]) === "reel"
+                      }
+                    />
                   )}
 
                   {/* Opzioni imposte dalla piattaforma (TikTok Direct Post) */}

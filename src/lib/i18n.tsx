@@ -332,6 +332,8 @@ const it = {
     allPlatforms: "Tutte le piattaforme",
     allStatuses: "Tutti gli stati",
     newPostOnDay: "Nuovo post in questo giorno",
+    bestTime: "Orario migliore per questo giorno, dalle tue statistiche: crea un post a quell'ora",
+    bestTimesNote: "⭐ = fascia oraria con più interazioni in quel giorno della settimana (ultimi 90 giorni).",
     emptyPost: "(post)",
     duplicate: "Duplica",
     hint:
@@ -599,6 +601,11 @@ const it = {
   },
   editor: {
     newPostTitle: "Nuovo Post",
+    firstComment: "Primo commento (opzionale)",
+    firstCommentHint: "Scritto dal tuo account subito dopo la pubblicazione, es. gli hashtag",
+    cover: "Copertina del reel",
+    coverFrame: "Fotogramma del video",
+    coverSecond: "Secondo",
     editPostTitle: "Modifica Post #{id}",
     loading: "Caricamento…",
     titlePlaceholder: "Titolo (usato da YouTube/TikTok, opzionale altrove)",
@@ -1025,6 +1032,8 @@ const en: typeof it = {
     allPlatforms: "All platforms",
     allStatuses: "All statuses",
     newPostOnDay: "New post on this day",
+    bestTime: "Best time for this weekday, from your stats: create a post at that time",
+    bestTimesNote: "⭐ = time slot with the most engagement on that weekday (last 90 days).",
     emptyPost: "(post)",
     duplicate: "Duplicate",
     hint:
@@ -1289,6 +1298,11 @@ const en: typeof it = {
   },
   editor: {
     newPostTitle: "New Post",
+    firstComment: "First comment (optional)",
+    firstCommentHint: "Posted by your account right after publishing, e.g. the hashtags",
+    cover: "Reel cover",
+    coverFrame: "Video frame",
+    coverSecond: "Second",
     editPostTitle: "Edit Post #{id}",
     loading: "Loading…",
     titlePlaceholder: "Title (used by YouTube/TikTok, optional elsewhere)",

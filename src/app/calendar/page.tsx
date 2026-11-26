@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api, getPlatforms, STATUS_ACCENT, type PlatformInfo } from "@/lib/client";
+import { api, bestSlots, getPlatforms, STATUS_ACCENT, type PlatformInfo } from "@/lib/client";
 import { useI18n } from "@/lib/i18n";
 import type { Platform, Post, PostStatus } from "@/types";
 
@@ -31,6 +31,14 @@ export default function CalendarPage() {
   const [filter, setFilter] = useState<Platform | "">("");
   const [statusFilter, setStatusFilter] = useState<PostStatus | "">("");
   const [dragId, setDragId] = useState<number | null>(null);
+  const [best, setBest] = useState<Map<number, { from: number; avg: number }>>(new Map());
+
+  // Orari migliori dalle statistiche (solo DB, nessuna chiamata ai social).
+  useEffect(() => {
+    api<{ samples?: { at: string; engagement: number }[] }>("/api/stats?days=90")
+      .then((r) => setBest(bestSlots(r.samples || [])))
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     const [p, pl] = await Promise.all([
@@ -167,6 +175,20 @@ export default function CalendarPage() {
               >
                 {day.getDate()}
               </Link>
+              {(() => {
+                const slot = best.get((day.getDay() + 6) % 7);
+                if (!slot || !inMonth) return null;
+                const hh = String(slot.from).padStart(2, "0");
+                return (
+                  <Link
+                    href={`/posts/new?date=${ymd(day)}&time=${hh}:00`}
+                    className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200"
+                    title={t("calendar.bestTime")}
+                  >
+                    ⭐ {slot.from}–{slot.from + 3}
+                  </Link>
+                );
+              })()}
               <div className="space-y-1">
                 {dayPosts.map((p) => {
                   const accent = STATUS_ACCENT[p.status] ?? STATUS_ACCENT.draft;
@@ -224,6 +246,7 @@ export default function CalendarPage() {
         ))}
       </div>
       <p className="text-xs text-gray-500">{t("calendar.hint")}</p>
+      {best.size > 0 && <p className="text-xs text-gray-500">{t("calendar.bestTimesNote")}</p>}
     </div>
   );
 }

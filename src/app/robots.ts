@@ -3,7 +3,6 @@
  * di Meta, usato per generare le anteprime Open Graph dei link e per l'App Review).
  */
 import type { MetadataRoute } from "next";
-import { env } from "@/lib/env";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -19,6 +18,5 @@ export default function robots(): MetadataRoute.Robots {
       { userAgent: "facebookcatalog", allow: "/" },
       { userAgent: "Facebot", allow: "/" },
     ],
-    sitemap: `${env.appUrl}/sitemap.xml`,
   };
 }

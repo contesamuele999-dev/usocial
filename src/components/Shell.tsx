@@ -176,6 +176,11 @@ function LanguageSelector() {
   );
 }
 
+async function logout() {
+  await api("/api/auth/logout", { method: "POST" });
+  window.location.href = "/login";
+}
+
 function UserBox() {
   const { t } = useI18n();
   const [user, setUser] = useState<User | null>(null);
@@ -184,11 +189,6 @@ function UserBox() {
       .then((r) => setUser(r.user))
       .catch(() => {});
   }, []);
-
-  const logout = async () => {
-    await api("/api/auth/logout", { method: "POST" });
-    window.location.href = "/login";
-  };
 
   if (!user) return null;
   return (
@@ -241,7 +241,7 @@ export function Shell({
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="flex w-full shrink-0 flex-row items-center gap-2 border-b border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900 md:min-h-screen md:w-56 md:flex-col md:items-stretch md:p-4">
+      <aside className="flex w-full shrink-0 flex-row items-center gap-2 border-b border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900 md:sticky md:top-0 md:h-screen md:w-56 md:flex-col md:items-stretch md:p-4">
         <Link href="/" className="mb-0 flex items-center gap-2 px-2 md:mb-6">
           <span className="text-2xl">🚀</span>
           <span className="text-lg font-bold tracking-tight">
@@ -256,7 +256,7 @@ export function Shell({
           ✍️ <span className="hidden sm:inline">{t("shell.newPost")}</span>
           {isNavigating("/posts/new") && <NavSpinner />}
         </Link>
-        <nav className="flex flex-1 flex-row gap-1 overflow-x-auto md:flex-col">
+        <nav className="flex min-h-0 flex-1 flex-row gap-1 overflow-x-auto md:flex-col md:overflow-x-visible md:overflow-y-auto">
           {NAV.map((item) => (
             <Link
               key={item.href}
@@ -274,7 +274,16 @@ export function Shell({
             </Link>
           ))}
         </nav>
-        <div className="hidden md:block">
+        <button
+          onClick={logout}
+          className="btn-secondary shrink-0 px-3 md:hidden"
+          title={t("shell.logout")}
+          aria-label={t("shell.logout")}
+        >
+          🚪
+        </button>
+        {/* Fondo sidebar sempre visibile: scorre solo la navigazione sopra. */}
+        <div className="hidden shrink-0 md:block">
           <StorageBar />
           <LegalLinks />
           <LanguageSelector />

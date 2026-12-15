@@ -77,9 +77,28 @@ body {
   @apply bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100;
 }
 
-/* Scrollbar discreta */
+/* Scrollbar in tinta col sito: pollice grigio arrotondato, indaco al passaggio */
 * {
   scrollbar-width: thin;
+  scrollbar-color: theme("colors.gray.300") transparent;
+}
+.dark * {
+  scrollbar-color: theme("colors.gray.700") transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-gray-300 dark:bg-gray-700;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-brand-500;
 }
 
 /* Classi riutilizzabili */

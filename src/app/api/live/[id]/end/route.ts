@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { NotFoundError } from "@/lib/errors";
 import { withUser } from "@/lib/api";
-import { getAccount, getLive, setLiveStatus } from "@/lib/repo";
+import { accountForTarget, getLive, setLiveStatus } from "@/lib/repo";
 import { getLiveProvider } from "@/social/live";
 import { logger } from "@/lib/logger";
 
@@ -15,7 +15,7 @@ export const POST = withUser<Ctx>("live", async (_req, { params }, user) => {
   const id = Number((await params).id);
   const live = getLive(id, user.id);
   if (!live) throw new NotFoundError("Diretta non trovata");
-  const account = getAccount(user.id, live.platform);
+  const account = accountForTarget(user.id, live);
   if (account) {
     await getLiveProvider(live.platform).endLive(account, live.broadcastId).catch(() => {});
   }

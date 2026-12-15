@@ -10,14 +10,17 @@ import { listAccounts } from "@/lib/repo";
 export const dynamic = "force-dynamic";
 
 export const GET = withUser("platforms", async (_req, _ctx, user) => {
-  const accounts = new Map(listAccounts(user.id).map((a) => [a.platform, a]));
+  const all = listAccounts(user.id);
   const info = platformInfo().map((p) => {
-    const account = accounts.get(p.platform);
+    const mine = all.filter((a) => a.platform === p.platform);
+    const account = mine[0];
     const mod = getModule(p.platform);
     return {
       ...p,
       connected: !!account,
-      accountName: account?.accountName || null,
+      accountName: mine.map((a) => a.accountName).join(", ") || null,
+      /** Account collegati: più d'uno quando si pubblica su più Pagine o profili. */
+      accounts: mine.map((a) => ({ id: a.id!, name: a.accountName })),
       expiresAt: account?.expiresAt || null,
       /**
        * true = lo scheduler rinnova il token da solo prima della scadenza,

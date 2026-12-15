@@ -1,40 +1,31 @@
 /**
  * /api/accounts/:platform/pages — solo Facebook e Instagram.
- * GET — Pagine (o account Instagram) concesse al login, con quella in uso
- * PUT — { pageId } punta l'account su un'altra di queste Pagine
+ * GET — Pagine (o account Instagram) concesse al login, con quelle collegate
+ * PUT — { pageIds } collega esattamente queste Pagine, un account ciascuna
  *
- * Serve quando lo stesso profilo Facebook gestisce più brand: il consenso Meta
- * è uno solo e contiene le Pagine di tutti, la scelta la fa l'utente qui.
+ * Il consenso Meta è uno solo e contiene tutte le Pagine concesse: qui
+ * l'utente spunta quali usare, e può pubblicare su tutte insieme.
  */
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { withUser } from "@/lib/api";
-import { AppError, NotFoundError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { getAccount } from "@/lib/repo";
-import { listPages, selectPage } from "@/social/meta-pages";
+import { listPages, setPages } from "@/social/meta-pages";
+import type { Platform } from "@/types";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ platform: string }> };
 
-async function metaAccount(params: Ctx["params"], userId: number) {
-  const { platform } = await params;
-  if (platform !== "facebook" && platform !== "instagram") {
-    throw new AppError("La scelta della Pagina vale solo per Facebook e Instagram.");
-  }
-  const account = getAccount(userId, platform);
-  if (!account) throw new NotFoundError("Account non connesso");
-  return account;
-}
-
 export const GET = withUser<Ctx>("accounts", async (_req, { params }, user) => {
-  return NextResponse.json(await listPages(await metaAccount(params, user.id)));
+  return NextResponse.json(await listPages(user.id, (await params).platform as Platform));
 });
 
 export const PUT = withUser<Ctx>("accounts", async (req, { params }, user) => {
-  const { pageId } = (await req.json()) as { pageId?: string };
-  if (!pageId) throw new AppError("Manca la Pagina da collegare.");
-  const account = await selectPage(await metaAccount(params, user.id), pageId);
-  logger.info(account.platform, `Pagina scelta: ${account.accountName}`, undefined, user.id);
-  return NextResponse.json({ ok: true, accountName: account.accountName });
+  const { pageIds } = z.object({ pageIds: z.array(z.string()).min(1) }).parse(await req.json());
+  const platform = (await params).platform as Platform;
+  const accounts = await setPages(user.id, platform, pageIds);
+  const names = accounts.map((a) => a.accountName);
+  logger.info(platform, `Pagine collegate: ${names.join(", ")}`, undefined, user.id);
+  return NextResponse.json({ ok: true, accounts: names });
 });

@@ -33,6 +33,8 @@ function makeTarget(over: Partial<PostTarget> = {}): PostTarget {
     id: 1,
     postId: 1,
     platform: "facebook",
+    accountId: null,
+    accountName: null,
     adaptedTitle: null,
     adaptedBody: null,
     postType: null,

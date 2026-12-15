@@ -12,7 +12,7 @@ import { emailUser } from "@/lib/mail";
 import {
   deleteMediaSystem,
   dueReclaimableMedia,
-  getAccount,
+  accountForTarget,
   getMedia,
   getPostSystem,
   scheduleMediaReclaim,
@@ -73,11 +73,11 @@ function toPublishMedia(post: Post): PublishMedia[] {
  * Il rinnovo periodico lo fa già lo scheduler (src/social/tokens.ts): qui è
  * l'ultima rete di sicurezza per i post pubblicati a mano dopo mesi.
  */
-async function ensureFreshToken(userId: number, platform: PostTarget["platform"]) {
-  const account = getAccount(userId, platform);
+async function ensureFreshToken(userId: number, target: PostTarget) {
+  const account = accountForTarget(userId, target);
   if (!account) return null;
   if (needsRefresh(account)) await refreshAccount(account);
-  return getAccount(userId, platform);
+  return accountForTarget(userId, target);
 }
 
 /** URL pubblico della copertina scelta; solo media dello stesso utente. */
@@ -94,7 +94,7 @@ function coverUrl(post: Post, target: PostTarget): string | null {
  */
 export async function postFirstComment(
   mod: ReturnType<typeof getModule>,
-  account: NonNullable<ReturnType<typeof getAccount>>,
+  account: NonNullable<ReturnType<typeof accountForTarget>>,
   target: PostTarget,
   externalId: string,
   postId: number
@@ -122,8 +122,12 @@ async function publishTarget(post: Post, target: PostTarget) {
   const attemptsDone = target.attempts + 1;
 
   try {
-    const account = await ensureFreshToken(userId, target.platform);
-    if (!account) throw new Error(`Account ${mod.displayName} non connesso (vai in Impostazioni).`);
+    const account = await ensureFreshToken(userId, target);
+    if (!account) {
+      throw new Error(
+        `Account ${mod.displayName}${target.accountName ? ` ${target.accountName}` : ""} non connesso (vai in Impostazioni).`
+      );
+    }
 
     const { title, body } = composeText(post, target);
     const input: PublishInput = {

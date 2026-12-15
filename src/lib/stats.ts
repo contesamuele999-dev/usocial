@@ -13,6 +13,7 @@
  */
 import { logger } from "./logger";
 import {
+  accountForTarget,
   getAccount,
   lastMetricsFetch,
   metricRows,
@@ -187,7 +188,7 @@ export async function refreshMetrics(userId: number, days = DEFAULT_DAYS): Promi
   for (const target of targets) {
     const mod = getModule(target.platform);
     if (!mod.insights) continue;
-    const account = getAccount(userId, target.platform);
+    const account = accountForTarget(userId, target);
     if (!account) continue;
 
     res.checked++;

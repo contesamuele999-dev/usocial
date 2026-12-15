@@ -13,10 +13,12 @@
  *     `(190) ... before impersonating a user's page`. Non si può impedire da
  *     qui: si avvisa subito, invece di scoprirlo alla prima storia fallita.
  */
-import { AppError } from "@/lib/errors";
-import { allAccountsSystem, saveAccount } from "@/lib/repo";
+import { AppError, NotFoundError } from "@/lib/errors";
+import { allAccountsSystem, deleteAccount, listAccounts, saveAccount } from "@/lib/repo";
 import type { Account, Platform } from "@/types";
 import { apiFetch } from "./types";
+
+const pageOf = (a: Account): string | undefined => JSON.parse(a.meta || "{}").pageId;
 
 export function pickPage<T extends { id: string }>(
   /** Tutte le Pagine concesse in questo consenso. */
@@ -27,16 +29,21 @@ export function pickPage<T extends { id: string }>(
   metaUserId: string,
   usable: (page: T) => boolean = () => true
 ): { page: T | undefined; lost: string[] } {
-  const others = allAccountsSystem()
-    .filter((a) => a.platform === platform && a.userId !== userId)
+  const all = allAccountsSystem()
+    .filter((a) => a.platform === platform)
     .map((a) => ({ account: a, meta: JSON.parse(a.meta || "{}") }));
-  const taken = new Set(others.map((o) => o.meta.pageId as string));
+  const taken = new Set(all.filter((o) => o.account.userId !== userId).map((o) => o.meta.pageId as string));
+  // Ricollegando, si rinnova una Pagina che l'utente ha già invece di aggiungerne una a caso.
+  const mine = new Set(all.filter((o) => o.account.userId === userId).map((o) => o.meta.pageId as string));
   const candidates = pages.filter(usable);
   const granted = new Set(pages.map((p) => p.id));
 
   return {
-    page: candidates.find((p) => !taken.has(p.id)) ?? candidates[0],
-    lost: others
+    page:
+      candidates.find((p) => mine.has(p.id)) ??
+      candidates.find((p) => !taken.has(p.id)) ??
+      candidates[0],
+    lost: all
       .filter(
         (o) =>
           (o.meta.metaUserId ?? o.account.accountId) === metaUserId &&
@@ -48,8 +55,9 @@ export function pickPage<T extends { id: string }>(
 }
 
 // ---------------------------------------------------------------------------
-// Scelta a mano, dalle Impostazioni. La scelta automatica sopra indovina; qui
-// decide l'utente fra le Pagine concesse, senza rifare il login.
+// Scelta a mano, dalle Impostazioni: l'utente spunta quali Pagine (o profili
+// Instagram) collegare fra quelle concesse, senza rifare il login. Ognuna
+// diventa un account a sé, con il proprio page token.
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 
@@ -68,38 +76,68 @@ async function grantedPages(account: Account): Promise<GrantedPage[]> {
   return account.platform === "instagram" ? pages.filter((p) => p.instagram_business_account) : pages;
 }
 
-const label = (account: Account, p: GrantedPage) =>
-  account.platform === "instagram" ? `@${p.instagram_business_account!.username}` : p.name;
+const label = (platform: Platform, p: GrantedPage) =>
+  platform === "instagram" ? `@${p.instagram_business_account!.username}` : p.name;
 
-/** Pagine (o account Instagram) fra cui scegliere, con quella in uso segnata. */
-export async function listPages(account: Account) {
-  const current = JSON.parse(account.meta || "{}").pageId;
-  return (await grantedPages(account)).map((p) => ({
+/**
+ * Account Meta dell'utente su quella piattaforma, e quello col token più
+ * recente (l'ultimo login): è lui a dire quali Pagine sono concesse.
+ */
+function metaAccounts(userId: number, platform: Platform) {
+  if (platform !== "facebook" && platform !== "instagram") {
+    throw new AppError("La scelta della Pagina vale solo per Facebook e Instagram.");
+  }
+  const current = listAccounts(userId).filter((a) => a.platform === platform);
+  const base = [...current].sort((a, b) => b.connectedAt.localeCompare(a.connectedAt))[0];
+  if (!base) throw new NotFoundError("Account non connesso");
+  return { current, base };
+}
+
+/** Pagine (o account Instagram) concesse, con quelle collegate segnate. */
+export async function listPages(userId: number, platform: Platform) {
+  const { current, base } = metaAccounts(userId, platform);
+  const connected = new Set(current.map(pageOf));
+  return (await grantedPages(base)).map((p) => ({
     id: p.id,
-    name: label(account, p),
-    selected: p.id === current,
+    name: label(platform, p),
+    selected: connected.has(p.id),
   }));
 }
 
-/** Punta l'account su un'altra Pagina concessa e lo salva. */
-export async function selectPage(account: Account, pageId: string): Promise<Account> {
-  const page = (await grantedPages(account)).find((p) => p.id === pageId);
-  if (!page) {
+/**
+ * Collega esattamente le Pagine indicate: crea gli account nuovi, rinnova
+ * token e nomi di quelli già presenti (stesso id: i post programmati restano
+ * legati) e scollega quelli tolti.
+ */
+export async function setPages(userId: number, platform: Platform, pageIds: string[]): Promise<Account[]> {
+  const { current, base } = metaAccounts(userId, platform);
+  const chosen = (await grantedPages(base)).filter((p) => pageIds.includes(p.id));
+  if (chosen.length === 0) {
     throw new AppError(
-      "Questa Pagina non è fra quelle concesse: ricollega e spuntala in «Modifica accesso»."
+      "Nessuna delle Pagine scelte è fra quelle concesse: ricollega e spuntale in «Modifica accesso»."
     );
   }
-  const meta = JSON.parse(account.meta || "{}");
-  Object.assign(meta, { pageId: page.id, pageToken: page.access_token, pageName: label(account, page) });
-  if (account.platform === "instagram") {
-    const ig = page.instagram_business_account!;
-    Object.assign(meta, { igUserId: ig.id, username: ig.username });
-    account.accountId = ig.id;
-    account.accountName = `@${ig.username}`;
-  } else {
-    account.accountName = account.accountName.replace(/→.*$/, `→ ${page.name}`);
+  const baseMeta = JSON.parse(base.meta || "{}");
+  const person = base.accountName.split(" → ")[0];
+
+  const saved: Account[] = [];
+  for (const page of chosen) {
+    const account: Account = { ...base, id: current.find((a) => pageOf(a) === page.id)?.id };
+    const meta = { pageId: page.id, pageToken: page.access_token, pageName: label(platform, page), metaUserId: baseMeta.metaUserId };
+    if (platform === "instagram") {
+      const ig = page.instagram_business_account!;
+      Object.assign(meta, { igUserId: ig.id, username: ig.username });
+      account.accountId = ig.id;
+      account.accountName = `@${ig.username}`;
+    } else {
+      account.accountName = `${person} → ${page.name}`;
+    }
+    account.meta = JSON.stringify(meta);
+    account.id = saveAccount(account);
+    saved.push(account);
   }
-  account.meta = JSON.stringify(meta);
-  saveAccount(account);
-  return account;
+  for (const a of current) {
+    if (!chosen.some((p) => p.id === pageOf(a))) deleteAccount(userId, platform, a.id);
+  }
+  return saved;
 }

@@ -21,6 +21,8 @@ const updateSchema = z.object({
   scheduledAt: z.string().nullable().default(null),
   status: z.enum(["draft", "scheduled", "publishing", "published", "partial", "failed"]),
   platforms: z.array(z.enum(PLATFORMS)).default([]),
+  // Account scelti (più Pagine Facebook o profili Instagram): accounts.id
+  accountIds: z.array(z.number().int().positive()).optional(),
   mediaIds: z.array(z.number()).default([]),
   postTypes: z.record(z.enum(PLATFORMS), z.string()).optional(),
   // Scelte del pannello di piattaforma (TikTok: privacy e interazioni).

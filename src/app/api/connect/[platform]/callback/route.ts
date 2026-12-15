@@ -66,6 +66,10 @@ export async function GET(req: Request, { params }: Ctx) {
         `${env.appUrl}/settings?connected=${platform}&lost=${encodeURIComponent(info.lost.join(", "))}`
       );
     }
+    // Meta: le Impostazioni aprono subito la scelta delle Pagine da collegare.
+    if (platform === "facebook" || platform === "instagram") {
+      return NextResponse.redirect(`${env.appUrl}/settings?connected=${platform}&pick=${platform}`);
+    }
     return settingsUrl(platform, true);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

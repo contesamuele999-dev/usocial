@@ -9,6 +9,48 @@ import { env } from "./env";
 
 let _db: Database.Database | null = null;
 
+const TARGETS_COLS = `
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  -- account (accounts.id) su cui pubblicare: con più Pagine Facebook o più
+  -- profili Instagram la piattaforma da sola non basta. NULL = il solo account
+  -- della piattaforma (post nati prima dei multi-account). Niente FK: un
+  -- account scollegato non deve far sparire il target né spostarlo su un altro.
+  account_id INTEGER,
+  adapted_title TEXT,
+  adapted_body TEXT,
+  -- tipo di pubblicazione scelto per questa piattaforma (feed, reel, story, …)
+  post_type TEXT,
+  -- opzioni per-piattaforma scelte dall'utente, JSON (TikTok: privacy, commenti, …)
+  options TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  external_id TEXT,
+  external_url TEXT,
+  error TEXT,
+  published_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT
+`;
+
+const ACCOUNTS_COLS = `
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  account_name TEXT NOT NULL DEFAULT '',
+  account_id TEXT NOT NULL DEFAULT '',
+  -- Pagina Facebook / profilo Instagram dell'account ('' per le altre
+  -- piattaforme): con lo stesso login Meta si collegano più Pagine, una riga ciascuna.
+  page_id TEXT NOT NULL DEFAULT '',
+  access_token TEXT NOT NULL,
+  refresh_token TEXT,
+  expires_at TEXT,
+  scopes TEXT NOT NULL DEFAULT '',
+  connected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  meta TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(user_id, platform, page_id)
+`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,25 +79,7 @@ CREATE TABLE IF NOT EXISTS posts (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE TABLE IF NOT EXISTS post_targets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-  platform TEXT NOT NULL,
-  adapted_title TEXT,
-  adapted_body TEXT,
-  -- tipo di pubblicazione scelto per questa piattaforma (feed, reel, story, …)
-  post_type TEXT,
-  -- opzioni per-piattaforma scelte dall'utente, JSON (TikTok: privacy, commenti, …)
-  options TEXT,
-  status TEXT NOT NULL DEFAULT 'pending',
-  external_id TEXT,
-  external_url TEXT,
-  error TEXT,
-  published_at TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_retry_at TEXT,
-  UNIQUE(post_id, platform)
-);
+CREATE TABLE IF NOT EXISTS post_targets (${TARGETS_COLS});
 
 CREATE TABLE IF NOT EXISTS media (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,20 +105,7 @@ CREATE TABLE IF NOT EXISTS post_media (
   PRIMARY KEY (post_id, media_id)
 );
 
-CREATE TABLE IF NOT EXISTS accounts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  platform TEXT NOT NULL,
-  account_name TEXT NOT NULL DEFAULT '',
-  account_id TEXT NOT NULL DEFAULT '',
-  access_token TEXT NOT NULL,
-  refresh_token TEXT,
-  expires_at TEXT,
-  scopes TEXT NOT NULL DEFAULT '',
-  connected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  meta TEXT NOT NULL DEFAULT '{}',
-  UNIQUE(user_id, platform)
-);
+CREATE TABLE IF NOT EXISTS accounts (${ACCOUNTS_COLS});
 
 -- Chiavi API per gli agenti IA (CLI/MCP). Si salva solo l'hash SHA-256:
 -- la chiave in chiaro viene mostrata una volta sola alla creazione.
@@ -144,6 +155,8 @@ CREATE TABLE IF NOT EXISTS lives (
   ingest_url TEXT NOT NULL DEFAULT '',
   stream_key TEXT NOT NULL DEFAULT '',
   watch_url TEXT NOT NULL DEFAULT '',
+  -- account (accounts.id) della diretta: la Pagina Facebook su cui va in onda
+  account_id INTEGER,
   status TEXT NOT NULL DEFAULT 'created',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -218,6 +231,7 @@ CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
 CREATE INDEX IF NOT EXISTS idx_posts_scheduled ON posts(scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_targets_post ON post_targets(post_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_targets_account ON post_targets(post_id, platform, IFNULL(account_id, 0));
 CREATE INDEX IF NOT EXISTS idx_targets_retry ON post_targets(status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_media_user ON media(user_id);
 CREATE INDEX IF NOT EXISTS idx_media_reclaim ON media(reclaim_at);
@@ -281,6 +295,68 @@ function migrate(db: Database.Database) {
   }
   if (tableExists(db, "settings") && !hasColumn(db, "settings", "user_id")) {
     db.exec("DROP TABLE settings");
+  }
+  if (tableExists(db, "lives") && !hasColumn(db, "lives", "account_id")) {
+    db.exec("ALTER TABLE lives ADD COLUMN account_id INTEGER");
+  }
+  migrateMultiAccount(db);
+}
+
+/**
+ * Più Pagine Facebook e più profili Instagram per utente.
+ *
+ * I vincoli UNIQUE(user_id, platform) e UNIQUE(post_id, platform) stanno nella
+ * definizione della tabella e SQLite non li toglie con ALTER: le due tabelle si
+ * ricostruiscono copiando tutte le righe (stessi id: post_metrics punta ai
+ * target per id). Gli account esistenti ricevono page_id dalla loro meta e i
+ * target l'id del loro unico account, quindi per chi ha un account per
+ * piattaforma non cambia niente.
+ *
+ * Le FK vanno spente: con FK attive, DROP TABLE post_targets cancellerebbe a
+ * cascata tutte le metriche.
+ */
+function migrateMultiAccount(db: Database.Database) {
+  const accounts = tableExists(db, "accounts") && !hasColumn(db, "accounts", "page_id");
+  const targets = tableExists(db, "post_targets") && !hasColumn(db, "post_targets", "account_id");
+  if (!accounts && !targets) return;
+
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      if (accounts) {
+        const cols =
+          "id, user_id, platform, account_name, account_id, access_token, refresh_token, expires_at, scopes, connected_at, meta";
+        db.exec(`
+          CREATE TABLE accounts_new (${ACCOUNTS_COLS});
+          INSERT INTO accounts_new (${cols}, page_id)
+            SELECT ${cols},
+                   CASE platform
+                     WHEN 'facebook' THEN COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.pageId') END, '')
+                     WHEN 'instagram' THEN account_id
+                     ELSE '' END
+              FROM accounts;
+          DROP TABLE accounts;
+          ALTER TABLE accounts_new RENAME TO accounts;
+        `);
+      }
+      if (targets) {
+        const cols =
+          "id, post_id, platform, adapted_title, adapted_body, post_type, options, status, external_id, external_url, error, published_at, attempts, next_retry_at";
+        db.exec(`
+          CREATE TABLE post_targets_new (${TARGETS_COLS});
+          INSERT INTO post_targets_new (${cols}, account_id)
+            SELECT ${cols.replace(/(^|, )/g, "$1t.")},
+                   (SELECT a.id FROM accounts a JOIN posts p ON p.id = t.post_id
+                     WHERE a.user_id = p.user_id AND a.platform = t.platform
+                     ORDER BY a.id LIMIT 1)
+              FROM post_targets t;
+          DROP TABLE post_targets;
+          ALTER TABLE post_targets_new RENAME TO post_targets;
+        `);
+      }
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
   }
 }
 

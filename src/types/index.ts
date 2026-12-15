@@ -69,6 +69,10 @@ export interface PostTarget {
   id: number;
   postId: number;
   platform: Platform;
+  /** Account (Pagina, profilo) su cui pubblicare; null = il solo account della piattaforma. */
+  accountId: number | null;
+  /** Nome dell'account, per distinguere due Pagine Facebook nell'interfaccia. */
+  accountName: string | null;
   /** Testo adattato dall'AI per questa piattaforma (null = usa il testo base). */
   adaptedTitle: string | null;
   adaptedBody: string | null;
@@ -117,8 +121,13 @@ export interface MediaItem {
   createdAt: string;
 }
 
-/** Account social connesso (uno per piattaforma per ciascun utente). */
+/**
+ * Account social connesso. Di solito uno per piattaforma; Facebook e Instagram
+ * ne possono avere più di uno (una riga per Pagina o profilo, stesso login Meta).
+ */
 export interface Account {
+  /** Id della riga; assente solo su un account non ancora salvato. */
+  id?: number;
   userId: number;
   platform: Platform;
   accountName: string;
@@ -213,6 +222,7 @@ export interface Live {
   ingestUrl: string; // server RTMP di ingest
   streamKey: string; // chiave di streaming
   watchUrl: string; // link per gli spettatori
+  accountId: number | null; // account (Pagina) della diretta
   status: LiveStatus;
   createdAt: string;
 }

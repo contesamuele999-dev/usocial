@@ -104,14 +104,21 @@ async function resolveMedia(ids) {
  *
  * Ritorna la lista dei problemi trovati (vuota = tutto a posto).
  */
-async function checkPost({ platforms = [], mediaIds = [], postTypes = {}, targetOptions = {}, body = "" }) {
-  if (platforms.length === 0) return [];
+async function checkPost({ platforms = [], accountIds = [], mediaIds = [], postTypes = {}, targetOptions = {}, body = "" }) {
+  if (platforms.length === 0 && accountIds.length === 0) return [];
   const infos = await call("GET", "/api/platforms");
+  const problems = [];
+  // Un account scelto vale come la sua piattaforma, per i controlli sui limiti.
+  platforms = [...platforms];
+  for (const id of accountIds) {
+    const owner = infos.find((x) => (x.accounts || []).some((a) => a.id === id));
+    if (!owner) problems.push(`account ${id} inesistente o non collegato (vedi usocial_platforms → accounts).`);
+    else if (!platforms.includes(owner.platform)) platforms.push(owner.platform);
+  }
   const media = mediaIds.length ? await resolveMedia(mediaIds) : [];
   const kind = (m) => (m.mime.startsWith("video/") ? "video" : "image");
   const images = media.filter((m) => kind(m) === "image").length;
   const videos = media.length - images;
-  const problems = [];
 
   for (const id of mediaIds) {
     if (!media.some((m) => m.id === id)) problems.push(`media ${id} inesistente o non tuo.`);
@@ -175,6 +182,12 @@ async function assertPublishable(args) {
 
 /** Schema condiviso da create/update per tipi di post e opzioni di piattaforma. */
 const TARGET_PROPS = {
+  accountIds: {
+    type: "array",
+    items: { type: "number" },
+    description:
+      "Su quali account pubblicare, per id (usocial_platforms → accounts). Serve quando una piattaforma ha più account collegati, es. due Pagine Facebook e un profilo Instagram: un target per account. Una piattaforma in platforms senza account scelti usa il suo primo account.",
+  },
   postTypes: {
     type: "object",
     description:
@@ -191,7 +204,7 @@ const TOOLS = [
   {
     name: "usocial_platforms",
     description:
-      "Elenca le piattaforme social (Facebook, Instagram, Threads, TikTok, YouTube, LinkedIn) con stato di connessione e limiti: caratteri, MIME ammessi, numero massimo di media (anche per tipo) e tipi di pubblicazione validi per postTypes. Include `comments`, cioè se la piattaforma sa rispondere ai commenti e mandare messaggi privati. Da consultare prima di creare un post o una regola di risposta automatica.",
+      "Elenca le piattaforme social (Facebook, Instagram, Threads, TikTok, YouTube, LinkedIn) con stato di connessione e limiti: caratteri, MIME ammessi, numero massimo di media (anche per tipo) e tipi di pubblicazione validi per postTypes. Include `comments`, cioè se la piattaforma sa rispondere ai commenti e mandare messaggi privati, e `accounts` (id e nome) degli account collegati: Facebook e Instagram possono averne più d'uno, da scegliere con accountIds. Da consultare prima di creare un post o una regola di risposta automatica.",
     inputSchema: { type: "object", properties: {} },
     run: () => call("GET", "/api/platforms"),
   },
@@ -268,6 +281,7 @@ const TOOLS = [
         body: a.body,
         hashtags: a.hashtags || "",
         platforms: a.platforms || [],
+        accountIds: a.accountIds || undefined,
         mediaIds: a.mediaIds || [],
         scheduledAt: a.scheduledAt || null,
         status: a.status || (a.scheduledAt ? "scheduled" : "draft"),
@@ -320,6 +334,12 @@ const TOOLS = [
         body: a.body ?? current.body,
         hashtags: a.hashtags ?? current.hashtags,
         platforms: a.platforms ?? current.targets.map((t) => t.platform),
+        // Gli account dei target restano, tranne quelli di piattaforme tolte con `platforms`.
+        accountIds:
+          a.accountIds ??
+          current.targets.flatMap((t) =>
+            t.accountId && (!a.platforms || a.platforms.includes(t.platform)) ? [t.accountId] : []
+          ),
         mediaIds: a.mediaIds ?? current.media.map((m) => m.id),
         scheduledAt: a.scheduledAt ?? current.scheduledAt,
         status: a.status ?? (current.status === "scheduled" ? "scheduled" : "draft"),

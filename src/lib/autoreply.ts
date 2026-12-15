@@ -21,7 +21,7 @@
 import { AppError } from "./errors";
 import { logger } from "./logger";
 import {
-  getAccount,
+  accountForTarget,
   listAutoReplyRules,
   type AutoReplyRuleInput,
   metricTargets,
@@ -222,7 +222,7 @@ export async function runAutoReply(
 
     const mod = getModule(target.platform);
     if (!mod.comments || !mod.listComments) continue;
-    const account = getAccount(userId, target.platform);
+    const account = accountForTarget(userId, target);
     if (!account) continue;
     // Nessuna regola vale per questa piattaforma: inutile chiamare l'API.
     const applicable = rules.filter(

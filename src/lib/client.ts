@@ -12,6 +12,8 @@ export interface PlatformInfo {
   limits: PlatformLimits;
   connected: boolean;
   accountName: string | null;
+  /** Account collegati (più d'uno per più Pagine Facebook o profili Instagram). */
+  accounts?: { id: number; name: string }[];
   expiresAt: string | null;
   /** true = il token viene rinnovato automaticamente prima della scadenza. */
   autoRenew?: boolean;

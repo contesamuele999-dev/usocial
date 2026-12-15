@@ -7,13 +7,21 @@ import type { Post } from "@/types";
 import { fmtDate, STATUS_CLASSES, type PlatformInfo } from "@/lib/client";
 import { useI18n } from "@/lib/i18n";
 
-export function PlatformDot({ platform, platforms }: { platform: string; platforms: PlatformInfo[] }) {
+export function PlatformDot({
+  platform,
+  platforms,
+  account,
+}: {
+  platform: string;
+  platforms: PlatformInfo[];
+  account?: string | null;
+}) {
   const info = platforms.find((p) => p.platform === platform);
   return (
     <span
       className="inline-block h-2.5 w-2.5 rounded-full"
       style={{ backgroundColor: info?.color || "#999" }}
-      title={info?.displayName || platform}
+      title={[info?.displayName || platform, account].filter(Boolean).join(" · ")}
     />
   );
 }
@@ -45,7 +53,7 @@ export function PostCard({
             <span className="text-xs text-gray-500">{fmtDate(post.scheduledAt)}</span>
             <span className="flex items-center gap-1">
               {post.targets.map((t) => (
-                <PlatformDot key={t.platform} platform={t.platform} platforms={platforms} />
+                <PlatformDot key={t.id} platform={t.platform} platforms={platforms} account={t.accountName} />
               ))}
             </span>
           </div>

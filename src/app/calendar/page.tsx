@@ -210,7 +210,7 @@ export default function CalendarPage() {
                         const info = platforms.find((x) => x.platform === t.platform);
                         return (
                           <span
-                            key={t.platform}
+                            key={t.id}
                             className="inline-block h-2 w-2 rounded-full"
                             style={{ backgroundColor: info?.color || "#999" }}
                           />

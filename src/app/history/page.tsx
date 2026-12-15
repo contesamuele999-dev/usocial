@@ -59,7 +59,7 @@ export default function HistoryPage() {
                   {p.targets.map((tgt) => {
                     const info = platforms.find((x) => x.platform === tgt.platform);
                     return (
-                      <tr key={tgt.platform} className="border-t border-gray-100 dark:border-gray-800">
+                      <tr key={tgt.id} className="border-t border-gray-100 dark:border-gray-800">
                         <td className="py-1.5 pr-2">
                           <span className="flex items-center gap-2">
                             <span
@@ -67,6 +67,7 @@ export default function HistoryPage() {
                               style={{ backgroundColor: info?.color || "#999" }}
                             />
                             {info?.displayName || tgt.platform}
+                            {tgt.accountName && <span className="text-xs text-gray-500">{tgt.accountName}</span>}
                           </span>
                         </td>
                         <td className="py-1.5 pr-2">

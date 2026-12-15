@@ -38,6 +38,8 @@ function rowToTarget(r: Record<string, unknown>): PostTarget {
     id: r.id as number,
     postId: r.post_id as number,
     platform: r.platform as Platform,
+    accountId: (r.account_id as number | null) ?? null,
+    accountName: (r.account_label as string | null) ?? null,
     adaptedTitle: r.adapted_title as string | null,
     adaptedBody: r.adapted_body as string | null,
     postType: (r.post_type as string | null) ?? null,
@@ -67,10 +69,14 @@ function rowToMedia(r: Record<string, unknown>): MediaItem {
   };
 }
 
+/** Target con il nome dell'account, che l'interfaccia mostra accanto alla piattaforma. */
+const TARGET_SELECT = `SELECT t.*, a.account_name AS account_label
+  FROM post_targets t LEFT JOIN accounts a ON a.id = t.account_id`;
+
 function rowToPost(r: Record<string, unknown>): Post {
   const db = getDb();
   const targets = (
-    db.prepare("SELECT * FROM post_targets WHERE post_id = ? ORDER BY platform").all(r.id) as
+    db.prepare(`${TARGET_SELECT} WHERE t.post_id = ? ORDER BY t.platform, t.id`).all(r.id) as
       Record<string, unknown>[]
   ).map(rowToTarget);
   const media = (
@@ -109,7 +115,7 @@ function hydratePosts(rows: Record<string, unknown>[]): Post[] {
 
   const targets = new Map<number, PostTarget[]>();
   for (const r of db
-    .prepare(`SELECT * FROM post_targets WHERE post_id IN ${inClause} ORDER BY platform`)
+    .prepare(`${TARGET_SELECT} WHERE t.post_id IN ${inClause} ORDER BY t.platform, t.id`)
     .all(...ids) as Record<string, unknown>[]) {
     const list = targets.get(r.post_id as number) ?? [];
     list.push(rowToTarget(r));
@@ -153,6 +159,12 @@ export interface PostInput {
   scheduledAt: string | null;
   status: PostStatus;
   platforms: Platform[];
+  /**
+   * Account scelti (accounts.id), per pubblicare su più Pagine o profili della
+   * stessa piattaforma. Una piattaforma in `platforms` senza account scelti
+   * usa il suo primo account.
+   */
+  accountIds?: number[];
   mediaIds: number[];
   /** Tipo di pubblicazione per piattaforma, es. { instagram: "reel" }. */
   postTypes?: Partial<Record<Platform, string>>;
@@ -228,7 +240,7 @@ export function createPost(userId: number, input: PostInput): Post {
       )
       .run(userId, input.title, input.body, input.hashtags, input.status, input.scheduledAt);
     const postId = info.lastInsertRowid as number;
-    syncTargets(postId, input.platforms, input.postTypes, input.targetOptions);
+    syncTargets(postId, resolveTargets(userId, input), input.postTypes, input.targetOptions);
     syncMedia(postId, ownedMediaIds(userId, input.mediaIds));
     return postId;
   });
@@ -243,55 +255,77 @@ export function updatePost(id: number, userId: number, input: PostInput): Post |
       `UPDATE posts SET title = ?, body = ?, hashtags = ?, status = ?, scheduled_at = ?,
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?`
     ).run(input.title, input.body, input.hashtags, input.status, input.scheduledAt, id, userId);
-    syncTargets(id, input.platforms, input.postTypes, input.targetOptions);
+    syncTargets(id, resolveTargets(userId, input), input.postTypes, input.targetOptions);
     syncMedia(id, ownedMediaIds(userId, input.mediaIds));
   });
   tx();
   return getPost(id, userId);
 }
 
-/** Allinea le piattaforme selezionate senza perdere lo stato di quelle già pubblicate. */
+type TargetKey = { platform: Platform; accountId: number | null };
+
+/** Da piattaforme + account scelti alla lista dei target (uno per account). */
+export function resolveTargets(
+  userId: number,
+  input: Pick<PostInput, "platforms" | "accountIds">
+): TargetKey[] {
+  const accounts = listAccounts(userId);
+  const ids = new Set(input.accountIds ?? []);
+  const out: TargetKey[] = accounts
+    .filter((a) => ids.has(a.id!))
+    .map((a) => ({ platform: a.platform, accountId: a.id! }));
+  for (const platform of input.platforms) {
+    if (out.some((t) => t.platform === platform)) continue;
+    out.push({ platform, accountId: accounts.find((a) => a.platform === platform)?.id ?? null });
+  }
+  return out;
+}
+
+/** Allinea i target scelti senza perdere lo stato di quelli già pubblicati. */
 function syncTargets(
   postId: number,
-  platforms: Platform[],
+  wanted: TargetKey[],
   postTypes?: Partial<Record<Platform, string>>,
   options?: Partial<Record<Platform, TargetOptions>>
 ) {
   const db = getDb();
   const existing = db
-    .prepare("SELECT platform FROM post_targets WHERE post_id = ?")
-    .all(postId) as { platform: Platform }[];
-  const keep = new Set(platforms);
-  for (const e of existing) {
-    if (!keep.has(e.platform)) {
-      db.prepare("DELETE FROM post_targets WHERE post_id = ? AND platform = ?").run(
-        postId,
-        e.platform
+    .prepare("SELECT id, platform, account_id FROM post_targets WHERE post_id = ?")
+    .all(postId) as { id: number; platform: Platform; account_id: number | null }[];
+  const keep = new Set<number>();
+  for (const w of wanted) {
+    // Stesso account, oppure un target nato senza account (prima dei
+    // multi-account) della stessa piattaforma: lo si adotta invece di
+    // ricrearlo, o si perderebbe lo stato di pubblicazione.
+    const match =
+      existing.find((e) => !keep.has(e.id) && e.platform === w.platform && e.account_id === w.accountId) ??
+      existing.find((e) => !keep.has(e.id) && e.platform === w.platform && e.account_id == null);
+    const p = w.platform;
+    if (!match) {
+      const info = db
+        .prepare(
+          "INSERT INTO post_targets (post_id, platform, account_id, post_type, options) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(postId, p, w.accountId, postTypes?.[p] ?? null, options?.[p] ? JSON.stringify(options[p]) : null);
+      keep.add(info.lastInsertRowid as number);
+      continue;
+    }
+    keep.add(match.id);
+    if (match.account_id !== w.accountId) {
+      db.prepare("UPDATE post_targets SET account_id = ? WHERE id = ?").run(w.accountId, match.id);
+    }
+    if (postTypes && p in postTypes) {
+      db.prepare("UPDATE post_targets SET post_type = ? WHERE id = ?").run(postTypes[p] ?? null, match.id);
+    }
+    if (options && p in options) {
+      db.prepare("UPDATE post_targets SET options = ? WHERE id = ?").run(
+        options[p] ? JSON.stringify(options[p]) : null,
+        match.id
       );
     }
   }
-  const have = new Set(existing.map((e) => e.platform));
-  for (const p of platforms) {
-    if (!have.has(p)) {
-      db.prepare(
-        "INSERT INTO post_targets (post_id, platform, post_type, options) VALUES (?, ?, ?, ?)"
-      ).run(postId, p, postTypes?.[p] ?? null, options?.[p] ? JSON.stringify(options[p]) : null);
-    } else {
-      if (postTypes && p in postTypes) {
-        db.prepare("UPDATE post_targets SET post_type = ? WHERE post_id = ? AND platform = ?").run(
-          postTypes[p] ?? null,
-          postId,
-          p
-        );
-      }
-      if (options && p in options) {
-        db.prepare("UPDATE post_targets SET options = ? WHERE post_id = ? AND platform = ?").run(
-          options[p] ? JSON.stringify(options[p]) : null,
-          postId,
-          p
-        );
-      }
-    }
+  for (const e of existing) {
+    if (!keep.has(e.id)) db.prepare("DELETE FROM post_targets WHERE id = ?").run(e.id);
   }
 }
 
@@ -324,6 +358,7 @@ export function duplicatePost(id: number, userId: number): Post | null {
     scheduledAt: null,
     status: "draft",
     platforms: src.targets.map((t) => t.platform),
+    accountIds: src.targets.flatMap((t) => (t.accountId ? [t.accountId] : [])),
     mediaIds: src.media.map((m) => m.id),
   });
 }
@@ -708,6 +743,7 @@ export function listFolders(userId: number): string[] {
 
 function rowToAccount(r: Record<string, unknown>): Account {
   return {
+    id: r.id as number,
     userId: r.user_id as number,
     platform: r.platform as Platform,
     accountName: r.account_name as string,
@@ -721,37 +757,92 @@ function rowToAccount(r: Record<string, unknown>): Account {
   };
 }
 
+/** Primo account della piattaforma (il più vecchio): quello "predefinito". */
 export function getAccount(userId: number, platform: Platform): Account | null {
   const r = getDb()
-    .prepare("SELECT * FROM accounts WHERE user_id = ? AND platform = ?")
+    .prepare("SELECT * FROM accounts WHERE user_id = ? AND platform = ? ORDER BY id LIMIT 1")
     .get(userId, platform) as Record<string, unknown> | undefined;
   return r ? rowToAccount(r) : null;
 }
 
+export function getAccountById(userId: number, id: number): Account | null {
+  const r = getDb()
+    .prepare("SELECT * FROM accounts WHERE id = ? AND user_id = ?")
+    .get(id, userId) as Record<string, unknown> | undefined;
+  return r ? rowToAccount(r) : null;
+}
+
+/**
+ * Account su cui pubblicare un target (o leggerne metriche e commenti).
+ * Senza account scelto vale il primo della piattaforma, come prima dei
+ * multi-account. Se l'account scelto è stato scollegato si ripiega solo
+ * quando la piattaforma ne ha uno solo (scollega e ricollega la stessa
+ * Pagina): con più Pagine il post finirebbe sulla Pagina sbagliata.
+ */
+export function accountForTarget(
+  userId: number,
+  target: { platform: Platform; accountId: number | null }
+): Account | null {
+  if (target.accountId == null) return getAccount(userId, target.platform);
+  const account = getAccountById(userId, target.accountId);
+  if (account?.platform === target.platform) return account;
+  const same = listAccounts(userId).filter((a) => a.platform === target.platform);
+  return same.length === 1 ? same[0] : null;
+}
+
 export function listAccounts(userId: number): Account[] {
   const rows = getDb()
-    .prepare("SELECT * FROM accounts WHERE user_id = ?")
+    .prepare("SELECT * FROM accounts WHERE user_id = ? ORDER BY id")
     .all(userId) as Record<string, unknown>[];
   return rows.map(rowToAccount);
 }
 
 /** Tutti gli account di tutti gli utenti (usato dal rinnovo token dello scheduler). */
 export function allAccountsSystem(): Account[] {
-  const rows = getDb().prepare("SELECT * FROM accounts").all() as Record<string, unknown>[];
+  const rows = getDb().prepare("SELECT * FROM accounts ORDER BY id").all() as Record<string, unknown>[];
   return rows.map(rowToAccount);
 }
 
-export function saveAccount(account: Account): void {
-  getDb()
+/** Cosa distingue due account della stessa piattaforma: la Pagina o il profilo Instagram. */
+export function pageKey(account: Pick<Account, "platform" | "accountId" | "meta">): string {
+  if (account.platform === "instagram") return account.accountId;
+  if (account.platform !== "facebook") return "";
+  try {
+    return (JSON.parse(account.meta || "{}").pageId as string) || "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Salva un account e ne ritorna l'id. Con `id` aggiorna quella riga (rinnovo
+ * token); senza, la stessa Pagina dello stesso utente si aggiorna invece di
+ * duplicarsi.
+ */
+export function saveAccount(account: Account): number {
+  const db = getDb();
+  const row = { ...account, pageId: pageKey(account) } as unknown as Record<string, unknown>;
+  if (account.id) {
+    db.prepare(
+      `UPDATE accounts SET account_name = @accountName, account_id = @accountId, page_id = @pageId,
+         access_token = @accessToken, refresh_token = @refreshToken, expires_at = @expiresAt,
+         scopes = @scopes, meta = @meta, connected_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE id = @id`
+    ).run(row);
+    return account.id;
+  }
+  const r = db
     .prepare(
-      `INSERT INTO accounts (user_id, platform, account_name, account_id, access_token, refresh_token, expires_at, scopes, meta)
-       VALUES (@userId, @platform, @accountName, @accountId, @accessToken, @refreshToken, @expiresAt, @scopes, @meta)
-       ON CONFLICT(user_id, platform) DO UPDATE SET
+      `INSERT INTO accounts (user_id, platform, account_name, account_id, page_id, access_token, refresh_token, expires_at, scopes, meta)
+       VALUES (@userId, @platform, @accountName, @accountId, @pageId, @accessToken, @refreshToken, @expiresAt, @scopes, @meta)
+       ON CONFLICT(user_id, platform, page_id) DO UPDATE SET
          account_name = @accountName, account_id = @accountId, access_token = @accessToken,
          refresh_token = @refreshToken, expires_at = @expiresAt, scopes = @scopes, meta = @meta,
-         connected_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+         connected_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       RETURNING id`
     )
-    .run(account as unknown as Record<string, unknown>);
+    .get(row) as { id: number };
+  return r.id;
 }
 
 /**
@@ -768,12 +859,16 @@ export function accountsByExternalId(accountId: string): Account[] {
   return rows.map(rowToAccount);
 }
 
-export function deleteAccount(userId: number, platform: Platform): boolean {
-  return (
-    getDb()
-      .prepare("DELETE FROM accounts WHERE user_id = ? AND platform = ?")
-      .run(userId, platform).changes > 0
-  );
+/** Scollega un account (con `id`) o tutti quelli della piattaforma. */
+export function deleteAccount(userId: number, platform: Platform, id?: number): boolean {
+  const db = getDb();
+  const info =
+    id == null
+      ? db.prepare("DELETE FROM accounts WHERE user_id = ? AND platform = ?").run(userId, platform)
+      : db
+          .prepare("DELETE FROM accounts WHERE user_id = ? AND platform = ? AND id = ?")
+          .run(userId, platform, id);
+  return info.changes > 0;
 }
 
 // ---------- LOGS ----------
@@ -869,6 +964,7 @@ function rowToLive(r: Record<string, unknown>): Live {
     ingestUrl: r.ingest_url as string,
     streamKey: r.stream_key as string,
     watchUrl: r.watch_url as string,
+    accountId: (r.account_id as number | null) ?? null,
     status: r.status as LiveStatus,
     createdAt: r.created_at as string,
   };
@@ -890,12 +986,15 @@ export function getLive(id: number, userId: number): Live | null {
 
 export function createLive(
   userId: number,
-  data: Pick<Live, "platform" | "title" | "description" | "broadcastId" | "ingestUrl" | "streamKey" | "watchUrl">
+  data: Pick<
+    Live,
+    "platform" | "title" | "description" | "broadcastId" | "ingestUrl" | "streamKey" | "watchUrl" | "accountId"
+  >
 ): Live {
   const info = getDb()
     .prepare(
-      `INSERT INTO lives (user_id, platform, title, description, broadcast_id, ingest_url, stream_key, watch_url, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'created')`
+      `INSERT INTO lives (user_id, platform, title, description, broadcast_id, ingest_url, stream_key, watch_url, account_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'created')`
     )
     .run(
       userId,
@@ -905,7 +1004,8 @@ export function createLive(
       data.broadcastId,
       data.ingestUrl,
       data.streamKey,
-      data.watchUrl
+      data.watchUrl,
+      data.accountId
     );
   return getLive(info.lastInsertRowid as number, userId)!;
 }
@@ -969,6 +1069,8 @@ export interface MetricTarget {
   postId: number;
   userId: number;
   platform: Platform;
+  /** Account che ha pubblicato (null = il solo account della piattaforma). */
+  accountId: number | null;
   externalId: string;
   publishedAt: string;
   /** Tipo scelto alla pubblicazione: cambia l'endpoint delle metriche (le storie). */
@@ -982,7 +1084,7 @@ export interface MetricTarget {
 export function metricTargets(sinceIso: string, userId?: number): MetricTarget[] {
   const rows = getDb()
     .prepare(
-      `SELECT t.id AS target_id, t.post_id, p.user_id, t.platform, t.external_id, t.published_at, t.post_type
+      `SELECT t.id AS target_id, t.post_id, p.user_id, t.platform, t.account_id, t.external_id, t.published_at, t.post_type
          FROM post_targets t
          JOIN posts p ON p.id = t.post_id
         WHERE t.status = 'published'
@@ -997,6 +1099,7 @@ export function metricTargets(sinceIso: string, userId?: number): MetricTarget[]
     postId: r.post_id as number,
     userId: r.user_id as number,
     platform: r.platform as Platform,
+    accountId: (r.account_id as number | null) ?? null,
     externalId: r.external_id as string,
     publishedAt: r.published_at as string,
     postType: (r.post_type as string | null) ?? null,

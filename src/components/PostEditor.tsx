@@ -34,6 +34,10 @@ export function PostEditor({ initial }: { initial: Post | null }) {
   const [body, setBody] = useState(initial?.body || "");
   const [hashtags, setHashtags] = useState(initial?.hashtags || "");
   const [selected, setSelected] = useState<Platform[]>(initial?.targets.map((t) => t.platform) || []);
+  // Account scelti (più Pagine Facebook, più profili Instagram)
+  const [accountIds, setAccountIds] = useState<number[]>(
+    (initial?.targets || []).flatMap((t) => (t.accountId ? [t.accountId] : []))
+  );
   const [mediaIds, setMediaIds] = useState<number[]>(initial?.media.map((m) => m.id) || []);
   // tipo di pubblicazione scelto per piattaforma (reel, storia, carosello, …)
   const [postTypes, setPostTypes] = useState<Partial<Record<Platform, string>>>(
@@ -58,8 +62,36 @@ export function PostEditor({ initial }: { initial: Post | null }) {
     getPlatforms().then(setPlatforms).catch(() => {});
   }, []);
 
-  const togglePlatform = (p: Platform) =>
-    setSelected((s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p]));
+  const togglePlatform = (p: PlatformInfo) => {
+    const ids = (p.accounts || []).map((a) => a.id);
+    if (selected.includes(p.platform)) {
+      setSelected((s) => s.filter((x) => x !== p.platform));
+      setAccountIds((a) => a.filter((id) => !ids.includes(id)));
+    } else {
+      setSelected((s) => [...s, p.platform]);
+      // il primo account, come prima dei multi-account
+      if (ids.length && !ids.some((id) => accountIds.includes(id))) setAccountIds((a) => [...a, ids[0]]);
+    }
+  };
+
+  /** Spunta/toglie una Pagina; togliendo l'ultima si toglie la piattaforma. */
+  const toggleAccount = (p: PlatformInfo, id: number) => {
+    const next = accountIds.includes(id) ? accountIds.filter((x) => x !== id) : [...accountIds, id];
+    setAccountIds(next);
+    const any = (p.accounts || []).some((a) => next.includes(a.id));
+    setSelected((s) =>
+      any ? (s.includes(p.platform) ? s : [...s, p.platform]) : s.filter((x) => x !== p.platform)
+    );
+  };
+
+  /** Nomi leggibili delle destinazioni, per la conferma di pubblicazione. */
+  const destinations = () =>
+    platforms
+      .filter((p) => selected.includes(p.platform))
+      .flatMap((p) => {
+        const mine = (p.accounts || []).filter((a) => accountIds.includes(a.id));
+        return mine.length > 1 ? mine.map((a) => `${p.displayName} ${a.name}`) : [p.displayName];
+      });
 
   const insertEmoji = (emoji: string) => {
     const el = bodyRef.current;
@@ -75,6 +107,7 @@ export function PostEditor({ initial }: { initial: Post | null }) {
     scheduledAt: localToIso(scheduled),
     status,
     platforms: selected,
+    accountIds,
     mediaIds,
     postTypes,
     targetOptions,
@@ -135,7 +168,7 @@ export function PostEditor({ initial }: { initial: Post | null }) {
       setMessage({ ok: false, text: t("editor.tiktokPickPrivacy") });
       return;
     }
-    if (!confirm(t("editor.confirmPublish", { platforms: selected.join(", ") }))) return;
+    if (!confirm(t("editor.confirmPublish", { platforms: destinations().join(", ") }))) return;
     setBusy("publish");
     setMessage(null);
     try {
@@ -144,7 +177,9 @@ export function PostEditor({ initial }: { initial: Post | null }) {
       const published = await api<Post>(`/api/posts/${saved.id}/publish`, { method: "POST" });
       setPost(published);
       const ok = published.status === "published";
-      const failures = published.targets.filter((t) => t.error).map((t) => `${t.platform}: ${t.error}`);
+      const failures = published.targets
+        .filter((t) => t.error)
+        .map((t) => `${t.platform}${t.accountName ? ` ${t.accountName}` : ""}: ${t.error}`);
       setMessage({
         ok,
         text: ok
@@ -237,7 +272,7 @@ export function PostEditor({ initial }: { initial: Post | null }) {
                 .map((t) => {
                   const info = platforms.find((p) => p.platform === t.platform);
                   return (
-                    <div key={t.platform} className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                    <div key={t.id} className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
                       <div className="mb-1 flex items-center gap-2 text-sm font-medium">
                         <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: info?.color }} />
                         {info?.displayName || t.platform}
@@ -261,6 +296,7 @@ export function PostEditor({ initial }: { initial: Post | null }) {
             {platforms.map((p) => {
               const target = post?.targets.find((t) => t.platform === p.platform);
               const isOn = selected.includes(p.platform);
+              const many = (p.accounts?.length || 0) > 1;
               const types = p.limits.postTypes || [];
               return (
                 <div
@@ -273,18 +309,39 @@ export function PostEditor({ initial }: { initial: Post | null }) {
                     <input
                       type="checkbox"
                       checked={isOn}
-                      onChange={() => togglePlatform(p.platform)}
+                      onChange={() => togglePlatform(p)}
                       className="h-4 w-4 accent-brand-600"
                     />
                     <span className="h-3 w-3 rounded-full" style={{ backgroundColor: p.color }} />
                     <span className="flex-1 text-sm font-medium">{p.displayName}</span>
-                    {target && target.status !== "pending" && <StatusBadge status={target.status} />}
+                    {!many && target && target.status !== "pending" && <StatusBadge status={target.status} />}
                     {!p.connected && (
                       <span className="text-xs text-amber-600" title={t("editor.accountNotConnected")}>
                         ⚠️
                       </span>
                     )}
                   </label>
+
+                  {/* Più Pagine o profili collegati: si sceglie su quali pubblicare */}
+                  {many && (
+                    <div className="mt-2 space-y-1 pl-7">
+                      {p.accounts!.map((a) => {
+                        const tgt = post?.targets.find((t) => t.accountId === a.id);
+                        return (
+                          <label key={a.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={isOn && accountIds.includes(a.id)}
+                              onChange={() => toggleAccount(p, a.id)}
+                              className="h-3.5 w-3.5 accent-brand-600"
+                            />
+                            <span className="flex-1 truncate">{a.name}</span>
+                            {tgt && tgt.status !== "pending" && <StatusBadge status={tgt.status} />}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Tipo di pubblicazione: solo se la piattaforma ne ha più di uno */}
                   {isOn && types.length > 1 && (
@@ -381,9 +438,12 @@ export function PostEditor({ initial }: { initial: Post | null }) {
               {post.targets.map((tgt) => {
                 const retry = retryInfo(tgt, t);
                 return (
-                  <li key={tgt.platform} className="flex flex-col gap-0.5">
+                  <li key={tgt.id} className="flex flex-col gap-0.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span>{tgt.platform}</span>
+                      <span>
+                        {tgt.platform}
+                        {tgt.accountName && <span className="text-xs text-gray-500"> · {tgt.accountName}</span>}
+                      </span>
                       {tgt.externalUrl ? (
                         <a href={tgt.externalUrl} target="_blank" className="text-brand-600 hover:underline">
                           {t("common.open")}

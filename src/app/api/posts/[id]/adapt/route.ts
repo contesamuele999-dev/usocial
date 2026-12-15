@@ -18,7 +18,8 @@ export const POST = withUser<Ctx>("ai", async (_req, { params }, user) => {
   const post = getPost(Number(id), user.id);
   if (!post) throw new NotFoundError("Post non trovato");
 
-  for (const target of post.targets) {
+  // Una chiamata per piattaforma: due Pagine Facebook ricevono lo stesso adattamento.
+  for (const target of post.targets.filter((t, i, all) => all.findIndex((x) => x.platform === t.platform) === i)) {
     const adapted = await runAiAction(user.id, {
       action: "adapt",
       text: post.body,

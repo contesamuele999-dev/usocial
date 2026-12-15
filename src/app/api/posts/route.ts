@@ -1,7 +1,7 @@
 /**
  * /api/posts
  * GET  — lista post dell'utente (filtri: ?status=draft&platform=facebook)
- * POST — crea post { title, body, hashtags, scheduledAt, status, platforms, mediaIds }
+ * POST — crea post { title, body, hashtags, scheduledAt, status, platforms, accountIds?, mediaIds }
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -18,6 +18,8 @@ const postSchema = z.object({
   scheduledAt: z.string().nullable().default(null),
   status: z.enum(["draft", "scheduled"]).default("draft"),
   platforms: z.array(z.enum(PLATFORMS)).default([]),
+  // Account scelti (più Pagine Facebook o profili Instagram): accounts.id
+  accountIds: z.array(z.number().int().positive()).optional(),
   mediaIds: z.array(z.number()).default([]),
   postTypes: z.record(z.enum(PLATFORMS), z.string()).optional(),
   // Scelte del pannello di piattaforma (TikTok: privacy e interazioni).

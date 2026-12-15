@@ -75,7 +75,7 @@ export function parseSignedRequest(raw: string): SignedRequest | null {
 export function disconnectByMetaUserId(metaUserId: string): Account[] {
   const accounts = accountsByExternalId(metaUserId);
   for (const account of accounts) {
-    deleteAccount(account.userId, account.platform);
+    deleteAccount(account.userId, account.platform, account.id);
     logger.info(
       account.platform,
       `Account scollegato su richiesta di Meta (${account.accountName})`,

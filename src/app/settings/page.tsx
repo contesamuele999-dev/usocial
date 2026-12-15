@@ -83,7 +83,11 @@ function SettingsInner() {
               )}
               {verify[p.platform] && <p className="text-xs">{verify[p.platform]}</p>}
               {p.connected && (p.platform === "facebook" || p.platform === "instagram") && (
-                <PagePicker platform={p.platform} onChange={load} />
+                <PagePicker
+                  platform={p.platform}
+                  autoOpen={params.get("pick") === p.platform}
+                  onChange={load}
+                />
               )}
             </div>
             {p.connected ? (
@@ -130,30 +134,51 @@ function SettingsInner() {
 }
 
 /**
- * Quale Pagina (o account Instagram) usa questo account uSocial, fra quelle
- * concesse al login. Lo stesso profilo Facebook può gestire più brand: il
- * consenso le contiene tutte e la scelta va fatta qui.
+ * Quali Pagine (o account Instagram) collegare, fra quelle concesse al login
+ * Meta. Ognuna diventa un account a sé e nell'editor si sceglie su quali
+ * pubblicare. Si apre da solo dopo il login, se le Pagine concesse sono più d'una.
  */
-function PagePicker({ platform, onChange }: { platform: string; onChange: () => void }) {
+function PagePicker({
+  platform,
+  autoOpen,
+  onChange,
+}: {
+  platform: string;
+  autoOpen: boolean;
+  onChange: () => void;
+}) {
   const { t } = useI18n();
   const [pages, setPages] = useState<{ id: string; name: string; selected: boolean }[] | null>(null);
   const [error, setError] = useState("");
 
-  const open = async () => {
-    setError("");
-    try {
-      setPages(await api(`/api/accounts/${platform}/pages`));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const open = useCallback(
+    async (auto = false) => {
+      setError("");
+      try {
+        const list = await api<{ id: string; name: string; selected: boolean }[]>(
+          `/api/accounts/${platform}/pages`
+        );
+        // Con una Pagina sola non c'è niente da scegliere.
+        if (!auto || list.length > 1) setPages(list);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [platform]
+  );
 
-  const choose = async (pageId: string) => {
+  useEffect(() => {
+    if (autoOpen) open(true);
+  }, [autoOpen, open]);
+
+  const save = async () => {
+    const pageIds = pages!.filter((p) => p.selected).map((p) => p.id);
+    if (!pageIds.length) return setError(t("settings.pickNone"));
     setError("");
     try {
       await api(`/api/accounts/${platform}/pages`, {
         method: "PUT",
-        body: JSON.stringify({ pageId }),
+        body: JSON.stringify({ pageIds }),
       });
       setPages(null);
       onChange();
@@ -165,23 +190,27 @@ function PagePicker({ platform, onChange }: { platform: string; onChange: () => 
   return (
     <div className="mt-1 text-xs">
       {pages ? (
-        <label className="flex items-center gap-2">
-          {t(platform === "instagram" ? "settings.pickIg" : "settings.pickPage")}
-          <select
-            className="input py-1 text-xs"
-            value={pages.find((p) => p.selected)?.id ?? ""}
-            onChange={(e) => choose(e.target.value)}
-          >
-            {!pages.some((p) => p.selected) && <option value="">—</option>}
-            {pages.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="space-y-1">
+          <p>{t(platform === "instagram" ? "settings.pickIg" : "settings.pickPage")}</p>
+          {pages.map((p) => (
+            <label key={p.id} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-brand-600"
+                checked={p.selected}
+                onChange={(e) =>
+                  setPages(pages.map((x) => (x.id === p.id ? { ...x, selected: e.target.checked } : x)))
+                }
+              />
+              {p.name}
+            </label>
+          ))}
+          <button className="btn-primary px-2 py-1 text-xs" onClick={save}>
+            {t("settings.pickSave")}
+          </button>
+        </div>
       ) : (
-        <button className="text-blue-600 hover:underline dark:text-blue-400" onClick={open}>
+        <button className="text-blue-600 hover:underline dark:text-blue-400" onClick={() => open()}>
           {t(platform === "instagram" ? "settings.changeIg" : "settings.changePage")}
         </button>
       )}

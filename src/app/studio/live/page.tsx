@@ -18,7 +18,8 @@ export default function LivePage() {
   const router = useRouter();
   const [lives, setLives] = useState<Live[]>([]);
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
-  const [platform, setPlatform] = useState<Platform>("youtube");
+  // "piattaforma" oppure "piattaforma:accountId" quando ci sono più Pagine
+  const [dest, setDest] = useState("youtube");
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,12 @@ export default function LivePage() {
     try {
       await api<Live>("/api/live", {
         method: "POST",
-        body: JSON.stringify({ platform, title, description: desc }),
+        body: JSON.stringify({
+          platform: dest.split(":")[0] as Platform,
+          accountId: Number(dest.split(":")[1]) || null,
+          title,
+          description: desc,
+        }),
       });
       setTitle("");
       setDesc("");
@@ -93,14 +99,25 @@ export default function LivePage() {
             {t("live.platform")}
             <select
               className="input mt-1"
-              value={platform}
-              onChange={(e) => setPlatform(e.target.value as Platform)}
+              value={dest}
+              onChange={(e) => setDest(e.target.value)}
             >
-              {(liveCapable.length ? liveCapable : [{ platform: "youtube", displayName: "YouTube" }, { platform: "facebook", displayName: "Facebook" }]).map((p) => (
-                <option key={p.platform} value={p.platform}>
-                  {p.displayName}
-                </option>
-              ))}
+              {(liveCapable.length
+                ? liveCapable
+                : [{ platform: "youtube", displayName: "YouTube" }, { platform: "facebook", displayName: "Facebook" }]
+              ).flatMap((p: { platform: string; displayName: string; accounts?: { id: number; name: string }[] }) =>
+                (p.accounts?.length || 0) > 1
+                  ? p.accounts!.map((a) => (
+                      <option key={a.id} value={`${p.platform}:${a.id}`}>
+                        {p.displayName} · {a.name}
+                      </option>
+                    ))
+                  : [
+                      <option key={p.platform} value={p.platform}>
+                        {p.displayName}
+                      </option>,
+                    ]
+              )}
             </select>
           </label>
           <label className="block text-sm font-medium sm:col-span-2">

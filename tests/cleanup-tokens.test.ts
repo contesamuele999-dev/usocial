@@ -226,6 +226,24 @@ describe("avviso rinnovo token fallito", () => {
   });
 });
 
+describe("avviso rinnovo per token di breve durata", () => {
+  const now = Date.now();
+  const acc = (platform: string, hoursLeft: number) =>
+    ({
+      platform,
+      connectedAt: "2026-12-28T00:00:00.000Z",
+      expiresAt: new Date(now + hoursLeft * 3600_000).toISOString(),
+    }) as Parameters<typeof shouldAlertTokenFailure>[0];
+
+  it("un singolo intoppo di rete non fa partire l'avviso, un guasto che dura sì", () => {
+    expect(shouldAlertTokenFailure(acc("youtube", 0.5), "", now)).toBe(false);
+    expect(shouldAlertTokenFailure(acc("youtube", -1), "", now)).toBe(false);
+    expect(shouldAlertTokenFailure(acc("youtube", -4), "", now)).toBe(true);
+    expect(shouldAlertTokenFailure(acc("tiktok", 11), "", now)).toBe(false);
+    expect(shouldAlertTokenFailure(acc("tiktok", 5), "", now)).toBe(true);
+  });
+});
+
 describe("piattaforma senza rinnovo (LinkedIn)", () => {
   it("manda l'avviso ricollega a meno di 3 giorni dalla scadenza, una sola volta", async () => {
     getDb().prepare("INSERT OR IGNORE INTO users (id, email, password_hash) VALUES (1, 'test@example.com', 'x')").run();

@@ -16,6 +16,7 @@
  */
 import { getSetting, setSetting } from "@/lib/db";
 import { env } from "@/lib/env";
+import { errorMessage } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { emailUser } from "@/lib/mail";
 import { allAccountsSystem, saveAccount } from "@/lib/repo";
@@ -79,16 +80,23 @@ export async function refreshAccount(account: Account): Promise<boolean> {
     logger.warn(
       account.platform,
       "Rinnovo token fallito: potrebbe servire riconnettere l'account dalle Impostazioni",
-      String(err),
+      errorMessage(err),
       account.userId
     );
-    await alertTokenFailure(account, mod.displayName, String(err));
+    await alertTokenFailure(account, mod.displayName, errorMessage(err));
     return false;
   }
 }
 
-/** Mancano meno di 3 giorni alla scadenza: oltre si lasciano lavorare i retry orari. */
-const TOKEN_ALERT_BEFORE_MS = 3 * 86400_000;
+/**
+ * Quante ore prima della scadenza avvisare (negativo = dopo): prima si lasciano
+ * lavorare i retry orari. Per i token corti la soglia va stretta, altrimenti
+ * basta un intoppo di rete di un minuto per mandare l'email: YouTube dura 1 h,
+ * quindi si avvisa solo dopo circa 4 rinnovi falliti di fila; TikTok dura 24 h
+ * e si rinnova da 12 h prima, quindi dopo circa 6.
+ */
+const ALERT_BEFORE_HOURS: Partial<Record<Platform, number>> = { youtube: -3, tiktok: 6 };
+const DEFAULT_ALERT_BEFORE_HOURS = 24 * 3;
 
 /**
  * true se va mandata l'email "ricollega l'account". Una sola volta per
@@ -98,7 +106,8 @@ const TOKEN_ALERT_BEFORE_MS = 3 * 86400_000;
 export function shouldAlertTokenFailure(account: Account, alerted: string, now = Date.now()): boolean {
   if (alerted === account.connectedAt) return false;
   if (!account.expiresAt) return true;
-  return new Date(account.expiresAt).getTime() - now < TOKEN_ALERT_BEFORE_MS;
+  const windowMs = (ALERT_BEFORE_HOURS[account.platform] ?? DEFAULT_ALERT_BEFORE_HOURS) * 3600_000;
+  return new Date(account.expiresAt).getTime() - now < windowMs;
 }
 
 async function alertTokenFailure(account: Account, name: string, error: string) {

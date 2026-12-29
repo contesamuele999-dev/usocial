@@ -23,7 +23,7 @@ import { getSetting } from "@/lib/db";
 import type { Post, PostStatus, PostTarget, TargetStatus } from "@/types";
 import { getModule } from "./registry";
 import { needsRefresh, refreshAccount } from "./tokens";
-import type { PublishInput, PublishMedia } from "./types";
+import { PublishUnconfirmedError, type PublishInput, type PublishMedia } from "./types";
 import { deleteFile, filePath } from "@/lib/storage";
 
 /** Numero massimo di tentativi per target (1 iniziale + retry). */
@@ -161,7 +161,8 @@ async function publishTarget(post: Post, target: PostTarget) {
     await postFirstComment(mod, account, target, result.externalId, post.id);
   } catch (err) {
     const message = errorMessage(err);
-    if (attemptsDone < MAX_ATTEMPTS) {
+    // Esito incerto = il post potrebbe essere già uscito: niente retry automatico.
+    if (attemptsDone < MAX_ATTEMPTS && !(err instanceof PublishUnconfirmedError)) {
       const retryAt = new Date(Date.now() + backoffMinutes(attemptsDone) * 60_000);
       updateTarget(target.id, { status: "failed", error: message, nextRetryAt: retryAt.toISOString() });
       logger.warn(
@@ -174,7 +175,7 @@ async function publishTarget(post: Post, target: PostTarget) {
       updateTarget(target.id, { status: "failed", error: message, nextRetryAt: null });
       logger.error(
         target.platform,
-        `Pubblicazione post #${post.id} fallita definitivamente dopo ${MAX_ATTEMPTS} tentativi`,
+        `Pubblicazione post #${post.id} fallita, nessun altro tentativo automatico (tentativi fatti: ${attemptsDone})`,
         message,
         userId
       );
@@ -182,8 +183,8 @@ async function publishTarget(post: Post, target: PostTarget) {
       await emailUser(
         userId,
         `uSocial: post non pubblicato su ${mod.displayName}`,
-        `Il post "${post.title || `#${post.id}`}" non è stato pubblicato su ${mod.displayName} ` +
-          `dopo ${MAX_ATTEMPTS} tentativi.\n\nErrore: ${message}\n\n` +
+        `Il post "${post.title || `#${post.id}`}" non risulta pubblicato su ${mod.displayName} ` +
+          `(tentativi fatti: ${attemptsDone}).\n\nErrore: ${message}\n\n` +
           `Apri il post: ${env.appUrl}/posts/${post.id}\n`
       );
     }

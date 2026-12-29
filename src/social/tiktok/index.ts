@@ -26,6 +26,7 @@ import type { Account } from "@/types";
 import {
   apiFetch,
   InsightsUnavailableError,
+  PublishUnconfirmedError,
   type CreatorInfo,
   type PostMetrics,
   type PublishInput,
@@ -253,6 +254,9 @@ function explain(err: unknown): Error {
  * Video: init (Direct Post o inbox) e poi upload dei chunk sull'`upload_url`
  * restituito. La bozza usa l'endpoint inbox e non manda `post_info`: titolo e
  * privacy li sceglie l'utente nell'app TikTok al momento di pubblicare.
+ *
+ * L'upload riuscito non basta: TikTok può ancora rifiutare il video o lasciarlo
+ * fermo in elaborazione, quindi si aspetta l'esito prima di dirlo pubblicato.
  */
 async function publishVideo(
   input: PublishInput,
@@ -279,6 +283,7 @@ async function publishVideo(
   }
 
   await uploadChunks(data.upload_url, video, ranges);
+  await waitPublishOutcome(account, data.publish_id);
   return { externalId: data.publish_id, externalUrl: undefined };
 }
 
@@ -303,40 +308,49 @@ async function publishPhotos(
   if (!data?.publish_id) {
     throw new Error(`TikTok: init pubblicazione foto fallito — ${JSON.stringify(init).slice(0, 300)}`);
   }
-  await waitPhotoDownload(account, data.publish_id);
+  await waitPublishOutcome(account, data.publish_id);
   return { externalId: data.publish_id, externalUrl: undefined };
 }
 
 /**
- * Attende che TikTok abbia finito di scaricare le foto dai nostri URL.
+ * Attende che TikTok confermi l'esito di un video o di un post foto.
  *
  * Due motivi, entrambi seri:
- *  - l'init risponde OK anche quando il download poi fallisce (dominio non
- *    verificato, immagine troppo grande): l'errore vero esiste solo qui;
+ *  - init e upload rispondono OK anche quando la pubblicazione poi fallisce
+ *    (dominio non verificato, formato rifiutato): l'errore vero esiste solo qui;
  *  - a pubblicazione riuscita l'app cancella i media dal disco. Tornare prima
- *    che TikTok abbia scaricato i file significherebbe cancellarglieli sotto
+ *    che TikTok abbia scaricato le foto significherebbe cancellargliele sotto
  *    il naso.
+ *
+ * Solo FAILED è un fallimento certo, da ritentare. Se il tempo scade, o lo
+ * stato non si riesce a leggere, il post potrebbe uscire lo stesso.
  */
-async function waitPhotoDownload(account: Account, publishId: string, timeoutMs = 180_000) {
+async function waitPublishOutcome(account: Account, publishId: string, timeoutMs = 300_000) {
   const start = Date.now();
   for (;;) {
-    const res = await apiFetch(`${API}/post/publish/status/fetch/`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${account.accessToken}`,
-        "Content-Type": "application/json; charset=UTF-8",
-      },
-      body: JSON.stringify({ publish_id: publishId }),
-    });
-    const d = (res.data || {}) as { status?: string; fail_reason?: string };
+    let d: { status?: string; fail_reason?: string } = {};
+    let readError = "";
+    try {
+      const res = await apiFetch(`${API}/post/publish/status/fetch/`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${account.accessToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+        },
+        body: JSON.stringify({ publish_id: publishId }),
+      });
+      d = (res.data || {}) as typeof d;
+    } catch (err) {
+      readError = err instanceof Error ? err.message : String(err);
+    }
     // SEND_TO_USER_INBOX = bozza consegnata; PUBLISH_COMPLETE = post pubblicato.
     if (d.status === "PUBLISH_COMPLETE" || d.status === "SEND_TO_USER_INBOX") return;
     if (d.status === "FAILED") {
       throw explain(new Error(`TikTok: pubblicazione fallita (${d.fail_reason || "motivo non indicato"})`));
     }
     if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        `TikTok: le foto sono ancora in elaborazione dopo ${Math.round(timeoutMs / 1000)}s (stato ${d.status || "sconosciuto"}). Controlla nell'app TikTok prima di ripubblicare.`
+      throw new PublishUnconfirmedError(
+        `TikTok non ha confermato la pubblicazione dopo ${Math.round(timeoutMs / 60_000)} minuti (stato ${d.status || readError || "sconosciuto"}). Controlla nell'app TikTok prima di ripubblicare: il post potrebbe essere già uscito.`
       );
     }
     await new Promise((r) => setTimeout(r, 3000));

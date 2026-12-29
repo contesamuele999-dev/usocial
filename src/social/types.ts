@@ -146,6 +146,18 @@ export class InsightsUnavailableError extends Error {
 }
 
 /**
+ * Il contenuto è stato consegnato, ma la piattaforma non ha confermato l'esito:
+ * potrebbe uscire da solo più tardi. Il publisher non lo ritenta in automatico,
+ * perché un secondo invio rischia di pubblicare un doppione.
+ */
+export class PublishUnconfirmedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublishUnconfirmedError";
+  }
+}
+
+/**
  * Meta (Facebook, Instagram, Threads) non trova più il post:
  * "Unsupported get request. Object with ID '…' does not exist, cannot be loaded
  * due to missing permissions, or does not support this operation (100)".

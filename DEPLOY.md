@@ -133,10 +133,10 @@ OAuth e Instagram richiedono un indirizzo **HTTPS stabile**. DuckDNS regala un
 sottodominio gratuito.
 
 1. Vai su https://www.duckdns.org, accedi (con Google/GitHub).
-2. Crea un dominio, es. `umaster-social` → ottieni `umaster-social.duckdns.org`.
+2. Crea un dominio, es. `usocial` → ottieni `usocial.duckdns.org`.
 3. Nel campo **current ip** scrivi l'**External IP** della tua VM e premi *update ip*.
 
-Da ora `umaster-social.duckdns.org` punta al tuo server.
+Da ora `usocial.duckdns.org` punta al tuo server.
 
 ---
 
@@ -153,8 +153,8 @@ nano .env
 Incolla (adattando il dominio e, più avanti, le chiavi social — vedi `SETUP_API.md`):
 
 ```
-APP_DOMAIN=umaster-social.duckdns.org
-APP_URL=https://umaster-social.duckdns.org
+APP_DOMAIN=usocial.duckdns.org
+APP_URL=https://usocial.duckdns.org
 DATA_DIR=/app/data
 ALLOW_REGISTRATION=true
 
@@ -206,7 +206,7 @@ docker compose -f docker-compose.prod.yml ps
 docker compose -f docker-compose.prod.yml logs -f caddy   # Ctrl+C per uscire
 ```
 
-Apri nel browser: **https://umaster-social.duckdns.org** → sei online! 🎉
+Apri nel browser: **https://usocial.duckdns.org** → sei online! 🎉
 Clicca **Registrati** e crea il tuo account.
 
 > Aggiornare l'app in futuro (dopo aver pushato le modifiche e atteso il verde su Actions):
@@ -227,11 +227,11 @@ Ora che hai un URL HTTPS pubblico, segui **[SETUP_API.md](SETUP_API.md)** usando
 del tipo:
 
 ```
-https://umaster-social.duckdns.org/api/connect/facebook/callback
-https://umaster-social.duckdns.org/api/connect/instagram/callback
-https://umaster-social.duckdns.org/api/connect/linkedin/callback
-https://umaster-social.duckdns.org/api/connect/youtube/callback
-https://umaster-social.duckdns.org/api/connect/tiktok/callback
+https://usocial.duckdns.org/api/connect/facebook/callback
+https://usocial.duckdns.org/api/connect/instagram/callback
+https://usocial.duckdns.org/api/connect/linkedin/callback
+https://usocial.duckdns.org/api/connect/youtube/callback
+https://usocial.duckdns.org/api/connect/tiktok/callback
 ```
 
 Dopo aver messo le chiavi nel `.env`, riavvia:

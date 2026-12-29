@@ -258,13 +258,26 @@ export interface SocialModule {
   privateReply?(account: Account, comment: SocialComment, message: string): Promise<void>;
 }
 
+/**
+ * JSON.parse che lascia come stringa gli interi oltre 2^53. TikTok manda gli id
+ * dei post come int64 a 19 cifre: da numero perderebbero le ultime, e l'id
+ * arrotondato non corrisponde a nessun video.
+ */
+function parseJson(text: string): Record<string, unknown> {
+  const keepBigInts = (_key: string, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && !Number.isSafeInteger(value) && /^-?\d+$/.test(context?.source ?? "")
+      ? context!.source
+      : value;
+  return JSON.parse(text, keepBigInts);
+}
+
 /** Helper: fetch con errore leggibile se la risposta non è 2xx. */
 export async function apiFetch(url: string, init?: RequestInit): Promise<Record<string, unknown>> {
   const res = await fetch(url, init);
   const text = await res.text();
   let json: Record<string, unknown> = {};
   try {
-    json = text ? JSON.parse(text) : {};
+    json = text ? parseJson(text) : {};
   } catch {
     json = { raw: text };
   }
